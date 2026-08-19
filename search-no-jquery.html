@@ -1,0 +1,652 @@
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>
+TF-IDF/BM25 Search Engine by Mark Craig (youtube.com/MrMcSoftware) Copyright &copy; 2026
+</title>
+<!--script src="wordcloud2.js"></script-->
+<script>
+
+var host="http://localhost:3000";
+var keepOnTop=true;
+var startNum=1,numPerPage=0,numResults=0;
+var forceMono=0,forceProp=0;
+var searchButton,searchTextBox,proxDistTextBox,tThreshTextBox,bThreshTextBox;
+var pageTextBox,previewTextBox;
+var animFrame=0,interval=0;
+var tabSize=4;
+var uniConvert=0;
+var searchBoxSize=39;
+var autoAdjustSearchBox=true;
+var resultsID;
+
+document.onkeydown=keyControl;
+
+window.onload=function()
+{
+var url=window.location.href;
+if (url.startsWith("http"))
+	{
+	host=url.substring(0,url.indexOf("/search.html"));
+	}
+resultsID=document.getElementById("resultsID");
+searchButton=document.getElementById("searchButtonID");
+pageTextBox=document.getElementById("pageID");
+previewTextBox=document.getElementById("previewID");
+searchTextBox=document.getElementById("searchID");
+proxDistTextBox=document.getElementById("proxDistID");
+tThreshTextBox=document.getElementById("tThreshID");
+bThreshTextBox=document.getElementById("bThreshID");
+for (var vObj={},i=0,vArr=window.location.search.substring(1).split('&');i<vArr.length;v=vArr[i++].split('='),vObj[v[0]]=v[1]) { }
+if (vObj.q) { document.getElementById("searchID").value=decodeURIComponent(vObj.q); }
+if (vObj.mode)
+	{
+	var sel=document.getElementById("modeID");
+	sel.selectedIndex=parseInt(vObj.mode)-1;
+	if (vObj.mode==="6") { updateProximityDist(); }
+	}
+if (vObj.pagin)
+	{
+	var sel=document.getElementById("paginID");
+	sel.selectedIndex=parseInt(vObj.pagin)-1;
+	if (vObj.pagin!=="1") { updatePageRange(); }
+	}
+if (vObj.sort)
+	{
+	var sel=document.getElementById("sortID");
+	sel.selectedIndex=parseInt(vObj.sort)-1;
+	}
+if (vObj.algor)
+	{
+	var sel=document.getElementById("algorID");
+	sel.selectedIndex=parseInt(vObj.algor)-1;
+	}
+if (vObj.preview) { document.getElementById("previewID").value=vObj.preview; }
+if (vObj.page)
+	{
+	document.getElementById("pageID").value=vObj.page;
+	var s=(Number(document.getElementById("pageID").value)-1)*numPerPage+1;
+console.log(s);
+	startNum=s; search();
+	}
+if (vObj.proxdist) { document.getElementById("proxDistID").value=vObj.proxdist; }
+if (vObj.tthresh) { document.getElementById("tThreshID").value=vObj.tthresh; }
+if (vObj.bthresh) { document.getElementById("bThreshID").value=vObj.bthresh; }
+if (vObj.keepontop==="false") { keepOnTop=false; }
+if (vObj.host) { host=vObj.host; }
+if (vObj.tabs) { tabSize=vObj.tabs; setTabSize(); }
+if (vObj.forcemono) { forceMono=parseInt(vObj.forcemono); }
+if (vObj.forceprop) { forceProp=parseInt(vObj.forceprop); }
+if (vObj.uniconvert) { uniConvert=parseInt(vObj.uniconvert); }
+if (vObj.togglethresh==="true") { toggleThresh(); }
+if (vObj.searchboxsize)
+	{
+	searchBoxSize=parseInt(vObj.searchboxsize);
+	document.getElementById("searchID").size=searchBoxSize;
+	}
+if (vObj.autoadjustsearchbox==="false") { autoAdjustSearchBox=false; }
+if (vObj.search==="true") { search(true); }
+}
+
+function search(newsearch)
+{
+if (newsearch!==undefined) { startNum=1; }
+var params={};
+params.q=document.getElementById("searchID").value;
+params.mode=document.getElementById("modeID").value;
+params.pagin=document.getElementById("paginID").value;
+params.sort=document.getElementById("sortID").value;
+params.algor=document.getElementById("algorID").value;
+params.preview=document.getElementById("previewID").value;
+params.proxdist=document.getElementById("proxDistID").value;
+var thresh=document.getElementById((params.algor==="1")?"bThreshID":"tThreshID").value;
+if (thresh!=="0.05") { params.threshold=thresh; }
+if (numPerPage!==0) { params.startnum=startNum; }
+if (uniConvert!==0) { params.uniconvert=1; }
+searchButton.innerHTML="&#128336";
+if (interval) { clearInterval(interval); searchButton.innerHTML="&#x1f50d"; }
+interval=setInterval(animateSearchButton,100);
+var query=Object.keys(params).map(k=>k+'='+encodeURIComponent(params[k])).join('&');
+fetch(host+"/search?"+query)
+	.then(function(response) { return(response.json()); })
+	.then(
+		function(data)
+		{
+		if (interval) { clearInterval(interval); interval=0; }
+		searchButton.innerHTML="&#x1f50d";
+		if (data.error) { myAlert("<br>"+data.error+"<br><br>","Error",-500); return; }
+		//console.log(data);
+		numResults=data.totalresults;
+		var pageNum=Math.floor(startNum/numPerPage)+1;
+		if (numPerPage===0) { pageNum=1; }
+		document.getElementById("pageID").value=pageNum;
+		var rhtml="";
+		window.scrollTo(0,0);
+		rhtml+="<hr><b>Total Results:</b> "+data.totalresults+"<hr>";
+		for (i=0;i<data.list.length;i++)
+			{
+			rhtml+="<span class='resultnum' onClick='getWordCloud(\""+data.list[i].file.replace(/\\/g,"/")+"\",event)' title='Click to get a word cloud of this file.  Press Ctrl while clicking to get a word cloud of the entire vocabulary instead (be careful, a full index vocabulary can be very resource intensive).'>"+data.list[i].num+":&nbsp;&nbsp;</span> <span class='score'>"+data.list[i].score+"</span>&nbsp;&nbsp;<span class='filename'><a href='javascript:void(0)' onClick='getFile(\""+data.list[i].file.replace(/\\/g,"/")+"\",event)' title='Click to get file with dark-mode.  Press Ctrl while clicking to get file via href (no line numbers).  Press Shift while clicking to download file.' class='mylink'>"+data.list[i].file+"</a></span><span class='linenum'>:"+data.list[i].start+"</span><br>";
+			if ((data.list)&&(data.list[i])&&(data.list[i].preview))
+				{
+				var ext=data.list[i].file.toLowerCase().substring(data.list[i].file.lastIndexOf("."));
+				if ((forceMono)||(!forceProp)&&((ext===".c")||(ext===".h")||(ext===".cpp")||(ext===".pas")||(ext===".a")||(ext===".js")||(ext===".html")||(ext===".htm")||(ext===".tex")||(ext===".java")||(ext===".py")||(ext===".asm")||(ext===".vhd")||(ext===".vhdl")||(ext===".v")||(ext===".css")||(ext===".f")||(ext===".for")||(ext===".hpp")||(ext===".ts")||(ext===".go")||(ext===".rs")||(ext===".sh")||(ext===".json")||(ext===".xml")||(ext===".yaml")||(ext===".ini")||(ext===".cfg")||(ext===".glsl")||(ext===".frag")||(ext===".mak")||(ext===".bat")||(ext===".prg")||(ext===".cxx")||(ext===".inc")||(ext===".pov")||(ext===".acd")||(ext===".bas")||(ext===".rc")||(ext===".cc")||(ext===".cs")||(ext===".vb")||(ext===".p")||(ext===".hs")))
+					{
+					var html="<pre class='code'>";
+					for (j=0;j<data.list[i].preview.length;j++)
+						{
+						html+=data.list[i].preview[j].replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/ H1GhL1GhT_-1 /g,"<span class='highlight'>").replace(/ h1gHl1gHt_-0 /g,'</span>')+"\n";
+						}
+					html+="</pre>";
+					rhtml+=html;
+					}
+				else
+					{
+					for (j=0;j<data.list[i].preview.length;j++)
+						{
+						rhtml+=data.list[i].preview[j].replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/ H1GhL1GhT_-1 /g,"<span class='highlight'>").replace(/ h1gHl1gHt_-0 /g,'</span>')+"<br>";
+						}
+					rhtml+="<br>";
+					}
+				}
+			else { rhtml+="<br>"; }
+			}
+		resultsID.innerHTML=rhtml;
+		})
+	.catch(function(error)
+		{
+		resultsID.innerHTML="<p style='color: #FF5050;font-size:20px;font-weight:bold'>"+error+"</p>";
+		if (interval) { clearInterval(interval); interval=0; }
+		searchButton.innerHTML="&#x1f50d";
+		});
+}
+
+function animateSearchButton()
+{
+animFrame=(animFrame+1)%12;
+var a=128336+animFrame;
+searchButton.innerHTML="&#"+a;
+}
+
+function searchKeyControl(event)
+{
+if (event.keyCode==13) { search(true); }
+}
+
+function wordCloud(file)
+{
+var params={};
+if (file) { params.file=file; params.wordcloud=2; } else { params.wordcloud=1; }
+params.algor=document.getElementById("algorID").value;
+var query=Object.keys(params).map(k=>k+'='+encodeURIComponent(params[k])).join('&');
+fetch(host+"/wordcloud?"+query)
+	.then(function(response) { return(response.json()); })
+	.then(
+		function(data)
+		{
+		//console.log(data);
+		if (data.error) { myAlert("<br>"+data.error+"<br><br>","Error",-500); return; }
+		var html;
+		var i;
+		var scale=15.0/data.max;
+		for (i=0;i<data.list.length;i++)
+			{
+			data.list[i].weight*=scale;
+			}
+		console.log(data.max);
+		html="<canvas id='cloud' width=800 height=600></canvas><br><br>";
+		var title="WordCloud for: ";
+		if (file) { title+=file.substring(file.lastIndexOf('/')+1); }
+		else { title+="The entire index"; }
+		myAlert(html,title,-820,"10px");
+		var cloud=document.getElementById('cloud');
+		// These options may need to be modified for your liking/situation
+		var options =
+			{
+			list: data.list,
+			gridSize: Math.round(16 * cloud.width / 1024),
+			weightFactor: function (size)
+				{
+				return(Math.pow(size, 2.3) * cloud.width / 1024);
+				},
+			fontFamily: 'Times, serif',
+			color: "random-light",
+			/*
+			color: function (word, weight)
+				{
+				return((weight === 12) ? '#ffffff' : '#ffff32');
+				},
+			*/
+			rotateRatio: 0.5,
+			rotationSteps: 2,
+			backgroundColor: '#000000'
+			};
+		WordCloud(cloud, options);
+		})
+	.catch(function(error)
+		{
+		var html="<br>"+error+"<br><br>";
+		myAlert(html,"WordCloud Error",-600);
+		});
+}
+
+function setTabSize()
+{
+var styles=document.styleSheets[0];
+var i;
+for (i=0;i<styles.cssRules.length;i++)
+	{
+	if (styles.cssRules[i].cssText.substring(0,21)===".code, pre, code, xmp")
+		{
+		var rule=styles.cssRules[i];
+		rule.style.tabSize=tabSize;
+		rule.style.MozTabSize=tabSize;
+		console.log(".code rule found.  Now: "+styles.cssRules[i].cssText);
+		break;
+		}
+	}
+}
+
+function changeTabSize()
+{
+setTabSize();
+/*
+var elems=document.querySelectorAll('.code');
+for (i=0;i<elems.length;i++)
+	{
+	elems[i].style.tabSize=elems[i].style.MozTabSize=tabSize;
+	}
+*/
+}
+
+function toggleThresh()
+{
+var thresh=document.getElementById("thresholdID");
+var prox=document.getElementById('proximityID').style.display;
+var page=document.getElementById('pageRangeID').style.display;
+if (thresh.style.display==="none")
+	{
+	if (autoAdjustSearchBox) { document.getElementById("searchID").size=22; }
+	thresh.style.display="inline-block";
+	}
+else
+	{
+	thresh.style.display="none";
+	if ((prox==="none")&&(page==="none")) { document.getElementById("searchID").size=searchBoxSize; }
+	}
+}
+
+function keyControl(e)
+{
+var prevent,xc;
+
+if ((e.target===searchTextBox) || (e.target===proxDistTextBox) || (e.target===tThreshTextBox) || (e.target===bThreshTextBox) || (e.target===pageTextBox) || (e.target===previewTextBox)) { return; }
+prevent=1;
+switch (e.keyCode)
+	{
+	case 77: forceMono=1; forceProp=0; break;
+	case 80: forceProp=1; forceMono=0; break;
+	case 65: forceProp=0; forceMono=0; break;
+	case 50: tabSize=2; changeTabSize(); e.preventDefault(); return; break;
+	case 52: tabSize=4; changeTabSize(); e.preventDefault(); return; break;
+	case 56: tabSize=8; changeTabSize(); e.preventDefault(); return; break;
+	case 84: toggleThresh(); e.preventDefault(); return; break;
+	case 85: uniConvert=1-uniConvert; break;
+	case 75: keepOnTop=!keepOnTop; break;
+	case 72:
+		var sp="&nbsp;&nbsp;&nbsp;&nbsp;";
+		var ks="<td align=center style='color: #ffff00'><b>";
+		var ke="</b></td>";
+		var html="<br>"+"<b><font color='#a0e0ff'>Key Controls</font></b>:<br><br><table style='color: #ffffff'>";
+		html+="<tr>"+ks+"m</td><td>"+sp+"Force monospace font for everything</td></tr>";
+		html+="<tr>"+ks+"p</td><td>"+sp+"Force proportional font for everything</td></tr>";
+		html+="<tr>"+ks+"a</td><td>"+sp+"Automatic monospace for code, proportional for non code</td></tr>";
+		html+="<tr>"+ks+"2"+ke+"<td>"+sp+"Set tab size to 2</td></tr>";
+		html+="<tr>"+ks+"4"+ke+"<td>"+sp+"Set tab size to 4</td></tr>";
+		html+="<tr>"+ks+"8"+ke+"<td>"+sp+"Set tab size to 8</td></tr>";
+		html+="<tr>"+ks+"t"+ke+"<td>"+sp+"Toggle threshold input boxes</td></tr>";
+		html+="<tr>"+ks+"u"+ke+"<td>"+sp+"Toggle Unicode conversion</td></tr>";
+		html+="<tr>"+ks+"k"+ke+"<td>"+sp+"Toggle keeping control bar on top</td></tr>";
+		html+="<tr>"+ks+"h"+ke+"<td>"+sp+"Help</td></tr></table>";
+		html+="<br><br><b><font color='#b4ff00'>Mouse Controls</font></b>:<br><br>";
+		html+="Click left mouse button on filename to get the file (Hover over filename to get more info).<br><br>";
+		myAlert(html,"Help",-600);
+		e.preventDefault(); return; break;
+	default: prevent=0; break;
+	}
+if (prevent) { e.preventDefault(); if (numResults) { search(); } }
+}
+
+function updateProximityDist()
+{
+var sel=document.getElementById("modeID").value;
+if (sel==="5")
+	{
+	if (autoAdjustSearchBox) { document.getElementById("searchID").size=22; }
+	document.getElementById('proximityID').style.display='inline-block';
+	}
+else
+	{
+	var pagin=document.getElementById("paginID").value;
+	var thresh=document.getElementById("thresholdID").style.display;
+	if ((pagin==="0")&&(thresh==="none")) { document.getElementById("searchID").size=searchBoxSize; }
+	document.getElementById('proximityID').style.display='none';
+	}
+}
+
+function updatePageRange()
+{
+var sel=document.getElementById("paginID").value;
+if (sel==="0")
+	{
+	var mode=document.getElementById("modeID").value;
+	var thresh=document.getElementById("thresholdID").style.display;
+	if ((mode!=="5")&&(thresh==="none")) { document.getElementById("searchID").size=searchBoxSize; }
+	numPerPage=0; document.getElementById('pageRangeID').style.display='none';
+	}
+else
+	{
+	if (autoAdjustSearchBox) { document.getElementById("searchID").size=22; }
+	document.getElementById('pageRangeID').style.display='inline-block';
+	switch (sel)
+		{
+		case "1": numPerPage=10; break;
+		case "2": numPerPage=20; break;
+		case "3": numPerPage=50; break;
+		}
+	}
+}
+
+function getPrev()
+{
+var sn=startNum;
+startNum-=numPerPage;
+if (startNum<1) { startNum=1; }
+if (sn!==startNum) { search(); }
+}
+
+function getNext()
+{
+startNum+=numPerPage;
+console.log("next: "+startNum);
+if (startNum>numResults) { startNum-=numPerPage; }
+else { search(); }
+}
+
+function jumpToPage(event)
+{
+if (event.keyCode==13)
+	{
+	var s=(Number(document.getElementById("pageID").value)-1)*numPerPage+1;
+console.log(s);
+	if ((s>=1)&&((s<=numResults)||(numResults===0))) { startNum=s; search(); }
+	}
+}
+
+function getFile(file,event)
+{
+var path;
+var root="/";
+if (file.charAt(0)==='/') { path=host+"/file"+file; }
+else { path=host+"/file/"+file; }
+var ext=file.toLowerCase().substring(file.lastIndexOf("."));
+if ((event.ctrlKey)||(ext===".pdf"))
+	{
+	event.preventDefault();
+	var link=window.document.createElement("a");
+	link.href=path;
+	link.target='_blank';
+	if (ext!==".pdf") { link.type='text/plain'; }
+	link.rel='noopener noreferrer';
+	document.body.appendChild(link);
+	link.click();
+	document.body.removeChild(link);
+	return;
+	}
+var filen=path.substring(path.lastIndexOf("/")+1);
+if (event.shiftKey)
+	{
+	event.preventDefault();
+	var link=window.document.createElement("a");
+	link.href=path;
+	link.download=filen;
+	link.target='_blank';
+	document.body.appendChild(link);
+	link.click();
+	document.body.removeChild(link);
+	return;
+	}
+console.log(path);
+fetch(path+"?view=true")
+	.then(function(response) { return(response.text()); })
+	.then(
+		function(data)
+		{
+		newWin=window.open("","_blank");
+		if (newWin)
+			{
+			//var len=data.split(/\r\n|\r|\n/).length;
+			var lines=data.split("\n");
+			var len=lines.length;
+			html='<!DOCTYPE html><html><head><meta charset="utf-8"/><title>'+filen+'</title></head><style>pre, code, xmp { line-height: 1.2em; tab-size: '+tabSize+'; -moz-tab-size: '+tabSize+'; }</style>\<script\>var tabSize='+tabSize+'; document.onkeydown=keyControl; function keyControl(e) { var prevent; prevent=1; switch (e.keyCode) { case 50: tabSize=2; break; case 52: tabSize=4; break; case 56: tabSize=8; break; default: prevent=0; break; } document.getElementById("fileContentsID").style.tabSize=tabSize; document.getElementById("fileContentsID").style.MozTabSize=tabSize; if (prevent) { e.preventDefault(); } }\</script\><body bgcolor="#000000"><div style="float:left; display: block;"><font color="#00ffff"><pre>';
+			//html='<!DOCTYPE html><html><head><title>'+filen+'</title></head><style>pre, code, xmp { tab-size: 4; -moz-tab-size: 4; }</style><body bgcolor="#000000"><div style="float:left; display: block;"><font color="#00ffff"><xmp>';
+			//console.log(len);
+			for (i=1;i<len;i++)
+				{
+				var i2=i;
+				i2=" ".repeat((n=7-i2.toString().length)>0?n:0)+i2;
+				html+=i2+" \n";
+				}
+/*
+			html+="\n</xmp></font></div><div style='display: block;'><font color='#ffffff'><xmp>\n";
+			html+=data;
+			html+="\n</xmp></font></div></html>";
+*/
+			html+="</pre></font></div><div style='display: block;'><font color='#ffffff'><pre id='fileContentsID'>\n\n";
+			html+=data.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+"\n</pre></font></div></html>";
+			//html+=data+"\n</pre></font></div></html>";
+			newWin.document.open();
+			newWin.document.write(html);
+			newWin.document.close();
+			}
+		})
+	.catch(function(error)
+		{
+		resultsID.innerHTML="<p style='color: #FF5050;font-size:20px;font-weight:bold'>"+error+"</p>";
+		});
+}
+
+function getWordCloud(file,event)
+{
+if (typeof WordCloud==='undefined') { myAlert("<br>wordcloud2.js is not provided, please install and/or load it to use this feature<br><br>","Error",-450); return; }
+if (event.ctrlKey) { wordCloud(); }
+else { wordCloud(file); }
+}
+
+function myAlert(msg,title,size,padtop)
+{
+var modal=document.getElementById("ModalID");
+var modalContent=document.getElementById("ModalContentID");
+var span=document.getElementById("modalCloseID");
+var modalBody=document.getElementById("modalBodyID");
+var modalHeader=document.getElementById("modalHeaderID");
+if (size!==undefined)
+	{
+	if (size<0) { modalContent.style.width=-size+"px"; }
+	else { modalContent.style.width=size+"%"; }
+	}
+else { modalContent.style.width="55%"; }
+if (padtop!==undefined) { modal.style.paddingTop=padtop; }
+//else { modal.style.paddingTop="45px"; }
+modalBody.innerHTML=msg;
+modalHeader.innerHTML=title;
+modal.style.display="block";
+span.onclick=function() { modal.style.display="none"; }
+}
+</script>
+</head>
+<body bgcolor="#000000">
+<font color="#ffffff">
+<div class="header" id="headerID">
+<input placeholder="Search" id="searchID" type="text" value="" maxlength="250" size=39 title="Search for this.  Can press Enter to initiate search" onkeydown="searchKeyControl(event)" autofocus>
+<button id="searchButtonID" onclick="search(true)" title="Search source files.">&#x1f50d;</button>
+<div id="pageRangeID" style="display:none">
+&nbsp;&nbsp;
+<button id="prevID" onclick="getPrev()" title="Previous page of results"><</button>
+<button id="nextID" onclick="getNext()" title="Next page of results">></button>
+<input placeholder="" id="pageID" type="text" value="" maxlength="250" size=2 title="Current page of results." onkeypress="jumpToPage(event)">
+&nbsp;&nbsp;
+</div>
+<div id="proximityID" style="display:none">
+&nbsp;&nbsp;Prox. Dist.:&nbsp;
+<input placeholder="" id="proxDistID" type="text" value="5" maxlength="250" size=1 title="Current proximity distance.">
+&nbsp;&nbsp;
+</div>
+<div id="thresholdID" style="display:none">
+&nbsp;&nbsp;T. Thresh.:&nbsp;
+<input placeholder="" id="tThreshID" type="text" value="0.05" maxlength="10" size=2 title="TF-IDF Score Threshold.">
+&nbsp;&nbsp;B. Thresh.:&nbsp;
+<input placeholder="" id="bThreshID" type="text" value="0.05" maxlength="10" size=2 title="BM25 Score Threshold.">
+&nbsp;&nbsp;
+</div>
+&nbsp;&nbsp;Mode:&nbsp;
+<select id="modeID" onChange="updateProximityDist()">
+<option value="0" selected>OR</option>
+<option value="1">AND</option>
+<option value="2">Phrase</option>
+<option value="3">Literal substring</option>
+<option value="4">Lit sub case sens.</option>
+<option value="5">Proximity (if avail)</option>
+<!--/select>&nbsp;&nbsp;Pagination:&nbsp;-->
+</select>&nbsp;&nbsp;Pagin.:&nbsp;
+<select id="paginID" onChange="updatePageRange()" title="Select pagination (results per page).">
+<option value="0" selected>All</option>
+<option value="1">10 pp</option>
+<option value="2">20 pp</option>
+<option value="3">50 pp</option>
+</select>&nbsp;&nbsp;Sort:&nbsp;
+<select id="sortID">
+<option value="0" selected>By score</option>
+<option value="1">File, score</option>
+<option value="2">File, line #</option>
+</select>&nbsp;&nbsp;Algor.:&nbsp;
+<!--/select>&nbsp;&nbsp;Algorithm:&nbsp;-->
+<select id="algorID" title="Search algorithm to use.">
+<option value="0" selected>TF-IDF</option>
+<option value="1">BM25</option>
+</select>&nbsp;&nbsp;P. Lines:&nbsp;
+<input placeholder="" id="previewID" type="text" value="8" maxlength="250" size=1 title="Number of preview lines (0 for no preview).">
+</div>
+<div id="resultsID"></div>
+<div id="ModalID" class="modal">
+<div id="ModalContentID" class="modal-content">
+<div class="modal-header">
+<span id="modalHeaderID"></span>
+<span id="modalCloseID" class="close">&times;</span>
+</div>
+<div id="modalBodyID" class="modal-body"></div>
+</div>
+</div>
+</font>
+</body>
+<style>
+/*.header { padding: 4px 0px; }
+.sticky { position: fixed; top: 8px; width: 100%; } */
+.header { padding: 4px 4px 4px 4px; background: rgba(60,60,60,0.56); margin: 7px; }
+.sticky { position: fixed; top: 0px; width: 100%; }
+a:link { color: #f0f000; }
+a:visited { color: #00ff00; }
+.clear { clear:both; }
+span.highlight
+	{
+	font-weight: bold;
+	background-color: rgb(127,0,0);
+	}
+span.filename
+	{
+	color: rgb(255,255,0);
+	}
+span.linenum
+	{
+	color: rgb(0,255,255);
+	}
+span.score
+	{
+	color: rgb(0,255,0);
+	}
+span.resultnum
+	{
+	font-weight: bold;
+	color: rgb(180,255,0);
+	}
+a.mylink
+	{
+	text-decoration: none;
+	}
+.code, pre, code, xmp
+	{
+	tab-size: 4;
+	-moz-tab-size: 4;
+	}
+
+.modal
+	{
+	display: none;
+	position: fixed;
+	z-index: 1;
+	padding-top: 100px;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	overflow: auto;
+	background-color: rgb(0,0,0);
+	background-color: rgba(0,0,0,0.4);
+	}
+.modal-content
+	{
+	position: relative;
+	background-color: #171717;
+	margin: auto;
+	padding: 0;
+	border: 2px solid #6797ff;
+	width: 55%;
+	box-shadow: 0 4px 8px 0 rgba(0,0,0,0.2),0 6px 20px 0 rgba(0,0,0,0.19);
+	}
+.close
+	{
+	color: white;
+	float: right;
+	font-size: 18px;
+	font-weight: bold;
+	}
+.close:hover,
+.close:focus
+	{
+	color: #ff4040;
+	text-decoration: none;
+	cursor: pointer;
+	}
+.modal-header
+	{
+	padding: 2px 16px;
+	background-color: #1022e4;
+	color: white;
+	font-size: 14px;
+	font-weight: bold;
+	}
+.modal-body { padding: 2px 16px; color: white; background-color: #000000; font-size: 12px; }
+</style>
+<script>
+window.onscroll=function() { scrollIt() };
+
+var header=document.getElementById("headerID");
+var sticky=header.offsetTop;
+
+function scrollIt()
+{
+if (!keepOnTop) { return; }
+if (window.pageYOffset>sticky) { header.classList.add("sticky"); }
+else { header.classList.remove("sticky"); }
+}
+</script>
+</html>

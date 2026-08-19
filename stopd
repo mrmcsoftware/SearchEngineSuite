@@ -1,0 +1,18 @@
+#!/bin/bash
+s=0
+while getopts so option
+do
+	case $option in
+		s) s=$(($s+2));;
+		h) ;&
+		*)
+			echo Usage: stopd [-s] [-h]
+			echo "             -s - Secure sockets"
+			echo "             -h - Help"
+			exit 1;;
+	esac
+done
+case $s in
+	0) killall tfqueryd bm25queryd;;
+	2) killall tfqueryds bm25queryds;
+esac

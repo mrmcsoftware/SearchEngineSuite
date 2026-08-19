@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# =========================================================================
+#
+#  - Creates a local CA (if it doesn't exist yet)
+#  - Generates a key + certificate for the given domain(s)
+#  - Handles Subject Alternative Names (SANs)
+#
+#  Usage:
+#    ./makecerts localhost
+#    ./makecerts localhost mycomputer myserver.mycompany.com
+#
+#  Output:
+#    - key.pem      (private key)
+#    - cert.pem     (certificate)
+#    - localCA.pem  (local Certificate Authority certificate)
+#
+#  Note:
+#    You will need to regenerate the private key and certificate after they
+#    expire in 27 months using the non-expired (unless it's been 10 years)
+#    local certificate authority (localCA.pem/localCA.key/localCA.srl).
+#
+# =========================================================================
+
+CA_DIR="."
+CA_KEY="${CA_DIR}/localCA.key"
+CA_CERT="${CA_DIR}/localCA.pem"
+CA_SERIAL="${CA_DIR}/localCA.srl"
+
+DAYS_CA=3650       # ~10 years
+DAYS_CERT=825      # ~27 months (reasonable default)
+
+OPENSSL_BIN="${OPENSSL_BIN:-openssl}"  # allow override if needed
+
+abort()
+{
+echo "Error: $*" >&2
+exit 1
+}
+
+check_openssl()
+{
+if ! command -v "$OPENSSL_BIN" >/dev/null 2>&1; then
+	abort "OpenSSL not found. Please install it and ensure it's in your PATH."
+fi
+}
+
+init_ca()
+{
+if [ -f "$CA_KEY" ] && [ -f "$CA_CERT" ]; then
+	echo "Using existing local CA in: $CA_DIR"
+	return
+fi
+
+echo "Creating local CA in: $CA_DIR"
+mkdir -p "$CA_DIR"
+
+# Generate CA private key
+"$OPENSSL_BIN" genrsa -out "$CA_KEY" 4096
+
+# Generate self-signed CA certificate (personalize if desired)
+# C - Country Name
+# ST - State or Province Name
+# L - Locality (City or County, etc.)
+# O - Organization
+# OU - Organizational Unit
+# CN - Common Name (can be a person's name)
+# There are other attributes that can be added (such as postal address, phone #)
+"$OPENSSL_BIN" req -x509 -new -nodes \
+	-key "$CA_KEY" \
+	-sha256 \
+	-days "$DAYS_CA" \
+	-out "$CA_CERT" \
+	-subj "/C=US/ST=Local/L=Local/O=Local Dev CA/OU=Dev/CN=Local Development CA"
+
+echo "Local CA created:"
+echo "  CA key : $CA_KEY"
+echo "  CA cert: $CA_CERT"
+echo
+}
+
+generate_cert()
+{
+if [ "$#" -lt 1 ]; then
+	abort "No domains provided. Usage: $0 domain1 [domain2 ...]"
+fi
+
+local primary_domain="$1"
+shift
+local all_domains=("$primary_domain" "$@")
+
+local KEY_FILE="key.pem"
+local CSR_FILE="${primary_domain}.csr"
+local CRT_FILE="cert.pem"
+local EXT_FILE
+EXT_FILE="$(mktemp)"
+
+echo "Generating certificate for:"
+for d in "${all_domains[@]}"; do
+	echo "  - $d"
+done
+echo
+
+# Build SAN list for OpenSSL
+	{
+	echo "[ req ]"
+	echo "default_bits       = 2048"
+	echo "prompt             = no"
+	echo "default_md         = sha256"
+	echo "req_extensions     = v3_req"
+	echo "distinguished_name = dn"
+
+	echo "[ dn ]"
+	echo "CN = ${primary_domain}"
+
+	echo "[ v3_req ]"
+	echo "subjectAltName = @alt_names"
+
+	echo "[ alt_names ]"
+
+	local i=1
+	for d in "${all_domains[@]}"; do
+		echo "DNS.${i} = ${d}"
+		i=$((i + 1))
+	done
+	} > "$EXT_FILE"
+
+# Generate private key for the domain
+"$OPENSSL_BIN" genrsa -out "$KEY_FILE" 2048
+
+# Generate CSR using the SAN config
+"$OPENSSL_BIN" req -new \
+	-key "$KEY_FILE" \
+	-out "$CSR_FILE" \
+	-config "$EXT_FILE"
+
+# Sign the certificate with the local CA
+"$OPENSSL_BIN" x509 -req \
+	-in "$CSR_FILE" \
+	-CA "$CA_CERT" \
+	-CAkey "$CA_KEY" \
+	-CAcreateserial \
+	-CAserial "$CA_SERIAL" \
+	-out "$CRT_FILE" \
+	-days "$DAYS_CERT" \
+	-sha256 \
+	-extfile "$EXT_FILE" \
+	-extensions v3_req
+
+rm -f "$CSR_FILE" "$EXT_FILE"
+
+echo "Done."
+echo "  Key file : $KEY_FILE"
+echo "  Cert file: $CRT_FILE"
+echo
+echo "Use these in Node.js, for example:"
+echo
+echo "  const https = require('https');"
+echo "  const fs = require('fs');"
+echo
+echo "  const options ="
+echo "    {"
+echo "    key: fs.readFileSync('${KEY_FILE}'),"
+echo "    cert: fs.readFileSync('${CRT_FILE}')"
+echo "    };"
+echo
+echo "  https.createServer(options, (req, res) =>"
+echo "    {"
+echo "    res.writeHead(200);"
+echo "    res.end('Hello HTTPS');"
+echo "    }).listen(3000);"
+echo
+echo "Or without an arrow function:"
+echo
+echo "  https.createServer(options, function(req, res)"
+echo "    {"
+echo "    res.writeHead(200);"
+echo "    res.end('Hello HTTPS');"
+echo "    }).listen(3000);"
+echo
+}
+
+check_openssl
+init_ca
+generate_cert "$@"

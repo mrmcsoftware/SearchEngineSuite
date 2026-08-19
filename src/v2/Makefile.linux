@@ -1,0 +1,50 @@
+CC = gcc
+
+CFLAGS = -L/usr/local/lib
+MATHLIB = -lm
+SSLLIB = -lssl -lcrypto
+#SSLFLAGS =
+SSLFLAGS = -DEXTRA_SSL_DIAG
+#SSLFLAGS = -DEXTRA_SSL_DIAG -DOLD_OPENSSL
+JSON = -ljansson
+#JSON = -DYYJSON -I.
+
+ALL = ../../v2/tfindex ../../v2/bm25index ../../v2/tfincr ../../v2/bm25incr ../../v2/tfquery ../../v2/bm25query ../../v2/tfqueryd ../../v2/bm25queryd ../../v2/tfqueryds ../../v2/bm25queryds
+
+all: $(ALL)
+
+../../v2:
+	mkdir -p ../../v2
+
+../../v2/tfindex: tfindex.c tfidf.h | ../../v2
+	$(CC) -o ../../v2/tfindex tfindex.c $(MATHLIB)
+
+../../v2/bm25index: bm25index.c tfidf.h | ../../v2
+	$(CC) -o ../../v2/bm25index bm25index.c $(MATHLIB)
+
+../../v2/tfincr: tfincr.c tfidf.h
+	$(CC) -o ../../v2/tfincr tfincr.c $(MATHLIB)
+
+../../v2/bm25incr: bm25incr.c tfidf.h
+	$(CC) -o ../../v2/bm25incr bm25incr.c $(MATHLIB)
+
+../../v2/tfquery: tfquery.c tfidf.h | ../../v2
+	$(CC) -o ../../v2/tfquery tfquery.c $(MATHLIB)
+
+../../v2/bm25query: bm25query.c tfidf.h | ../../v2
+	$(CC) -o ../../v2/bm25query bm25query.c
+
+../../v2/tfqueryd: tfqueryd.c tfidf.h | ../../v2
+	$(CC) -o ../../v2/tfqueryd tfqueryd.c $(MATHLIB)
+
+../../v2/bm25queryd: bm25queryd.c tfidf.h | ../../v2
+	$(CC) -o ../../v2/bm25queryd bm25queryd.c
+
+../../v2/tfqueryds: tfqueryds.c tfidf.h config.h | ../../v2
+	$(CC) -o ../../v2/tfqueryds tfqueryds.c $(CFLAGS) $(MATHLIB) $(SSLFLAGS) $(SSLLIB)
+
+../../v2/bm25queryds: bm25queryds.c tfidf.h config.h | ../../v2
+	$(CC) -o ../../v2/bm25queryds bm25queryds.c $(CFLAGS) $(SSLFLAGS) $(SSLLIB)
+
+clean:
+	rm -f $(ALL)

@@ -1,0 +1,31 @@
+{
+  "name": "tfidf-bm25-search-engine",
+  "version": "1.0.0",
+  "description": "Web backend interface to the tf-idf/bm25 query programs and daemons.",
+  "main": "search3.js",
+  "scripts": {
+    "test": "node search3.js -h"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mrmcsoftware"
+  },
+  "keywords": [
+    "tf-idf",
+    "bm25",
+    "search",
+    "engine",
+    "code",
+    "search",
+    "engine",
+    "client",
+    "server",
+    "daemon",
+    "query",
+    "indexer"
+  ],
+  "author": "Mark Craig ( http://www.youtube.com/MrMcSoftware )",
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

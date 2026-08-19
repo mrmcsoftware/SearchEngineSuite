@@ -1,0 +1,33 @@
+#!/bin/bash
+s=0
+p=""
+while getopts soh2p: option
+do
+	case $option in
+		s) s=$(($s+2));;
+		o) s=$(($s+1));;
+		2) cd v2;;
+		p) p=$p$OPTARG" ";;
+		h) ;&
+		*)
+			echo "Usage: startd [-o] [-s] [-2] [-p {parameter}]* [-h]"
+			echo "              -o - One persistent socket per session"
+			echo "              -s - Secure sockets"
+			echo "              -2 - Use proximity version (v2)"
+			echo "              -p - Add {parameter} to the query daemon commandline"
+			echo "                   (if more than 1 parameter then you can use another -p)"
+			echo "                   (or use quotes around the parameter list)"
+			echo "              -h - Help"
+			exit 1;;
+	esac
+done
+case $s in
+	0) tfqueryd -n $p&
+		bm25queryd -n $p&;;
+	1) tfqueryd $p&
+		bm25queryd $p&;;
+	2) tfqueryds -n $p&
+		bm25queryds -n $p&;;
+	3) tfqueryds $p&
+		bm25queryds $p&;;
+esac

@@ -6,7 +6,7 @@ TF-IDF/BM25 Search Engine by Mark Craig (youtube.com/MrMcSoftware) Copyright &co
 </title>
 <!--script src="http://ajax.googleapis.com/ajax/libs/jquery/1.12.4/jquery.min.js"></script-->
 <script src="jquery.min.js"></script>
-<!--script src="wordcloud2.js"></script-->
+<script src="wordcloud2.js"></script>
 <script>
 
 var host="http://localhost:3000";
@@ -20,6 +20,14 @@ var tabSize=4;
 var uniConvert=0;
 var searchBoxSize=39;
 var autoAdjustSearchBox=true;
+var wcdata;
+var wcoptions;
+var wccloud;
+var wcgridsize=16.0;
+var wcfontweight=2.3;
+var wcfontscale=1.0;
+var wcshowing=false;
+var wctitle="";
 
 document.onkeydown=keyControl;
 
@@ -168,6 +176,13 @@ function searchKeyControl(event)
 if (event.keyCode==13) { search(true); }
 }
 
+function wordCloudDone(event)
+{
+//console.log(event);
+var modalHeader=document.getElementById("modalHeaderID");
+modalHeader.innerHTML+="     DONE";
+}
+
 function wordCloud(file)
 {
 var params={};
@@ -185,13 +200,17 @@ $.getJSON(host+"/wordcloud",params,
 		{
 		data.list[i].weight*=scale;
 		}
+	wcdata=data;
 	console.log(data.max);
 	html="<canvas id='cloud' width=800 height=600></canvas><br><br>";
-	var title="WordCloud for: ";
-	if (file) { title+=file.substring(file.lastIndexOf('/')+1); }
-	else { title+="The entire index"; }
-	myAlert(html,title,-820,"10px");
+	wctitle="WordCloud for: ";
+	if (file) { wctitle+=file.substring(file.lastIndexOf('/')+1); }
+	else { wctitle+="The entire index"; }
+	myAlert(html,wctitle,-820,"10px");
+	wcshowing=true;
 	var cloud=document.getElementById('cloud');
+	cloud.addEventListener("wordcloudstop",wordCloudDone);
+	wcgridsize=16.0; wcfontscale=1.0;
 	// These options may need to be modified for your liking/situation
 	var options =
 		{
@@ -213,6 +232,8 @@ $.getJSON(host+"/wordcloud",params,
 		rotationSteps: 2,
 		backgroundColor: '#000000'
 		};
+	wcoptions=options;
+	wccloud=cloud;
 	WordCloud(cloud, options);
 	}).fail(function(jqXHR,status,error)
 		{
@@ -272,6 +293,7 @@ function keyControl(e)
 {
 var prevent,xc;
 
+//myAlert("<br>Keycode: "+e.keyCode+"<br><br>","Info",-400);
 if ((e.target===searchTextBox) || (e.target===proxDistTextBox) || (e.target===tThreshTextBox) || (e.target===bThreshTextBox) || (e.target===pageTextBox) || (e.target===previewTextBox)) { return; }
 prevent=1;
 switch (e.keyCode)
@@ -285,7 +307,7 @@ switch (e.keyCode)
 	case 84: toggleThresh(); e.preventDefault(); return; break;
 	case 85: uniConvert=1-uniConvert; break;
 	case 75: keepOnTop=!keepOnTop; break;
-	case 72:
+	case 72: /* h */
 		var sp="&nbsp;&nbsp;&nbsp;&nbsp;";
 		var ks="<td align=center style='color: #ffff00'><b>";
 		var ke="</b></td>";
@@ -299,10 +321,39 @@ switch (e.keyCode)
 		html+="<tr>"+ks+"t"+ke+"<td>"+sp+"Toggle threshold input boxes</td></tr>";
 		html+="<tr>"+ks+"u"+ke+"<td>"+sp+"Toggle Unicode conversion</td></tr>";
 		html+="<tr>"+ks+"k"+ke+"<td>"+sp+"Toggle keeping control bar on top</td></tr>";
+		if (typeof WordCloud!=='undefined')
+			{
+			html+="<tr>"+ks+","+ke+"<td>"+sp+"Zoom out word cloud</td></tr>";
+			html+="<tr>"+ks+"."+ke+"<td>"+sp+"Zoom in word cloud</td></tr>";
+			}
 		html+="<tr>"+ks+"h"+ke+"<td>"+sp+"Help</td></tr></table>";
 		html+="<br><br><b><font color='#b4ff00'>Mouse Controls</font></b>:<br><br>";
 		html+="Click left mouse button on filename to get the file (Hover over filename to get more info).<br><br>";
 		myAlert(html,"Help",-600);
+		e.preventDefault(); return; break;
+	case 188: /* , */
+		if (!wcshowing) { e.preventDefault(); return; }
+		wcgridsize+=1.0; wcfontscale-=.1;
+		wcoptions.gridSize=Math.round(wcgridsize * cloud.width / 1024);
+		wcoptions.weightFactor=function (size)
+			{
+			return(Math.pow(size, wcfontweight*wcfontscale) * cloud.width / 1024);
+			};
+		var modalHeader=document.getElementById("modalHeaderID");
+		modalHeader.innerHTML=wctitle+"         (Grid Size: "+wcoptions.gridSize+"  Zoom Font Scale: "+wcfontscale+")";
+		WordCloud(wccloud, wcoptions);
+		e.preventDefault(); return; break;
+	case 190: /* . */
+		if (!wcshowing) { e.preventDefault(); return; }
+		wcgridsize-=1.0; wcfontscale+=.1;
+		wcoptions.gridSize=Math.round(wcgridsize * cloud.width / 1024);
+		wcoptions.weightFactor=function (size)
+			{
+			return(Math.pow(size, wcfontweight*wcfontscale) * cloud.width / 1024);
+			};
+		var modalHeader=document.getElementById("modalHeaderID");
+		modalHeader.innerHTML=wctitle+"         (Grid Size: "+wcoptions.gridSize+"  Zoom Font Scale: "+wcfontscale+")";
+		WordCloud(wccloud, wcoptions);
 		e.preventDefault(); return; break;
 	default: prevent=0; break;
 	}
@@ -473,7 +524,16 @@ if (padtop!==undefined) { modal.style.paddingTop=padtop; }
 modalBody.innerHTML=msg;
 modalHeader.innerHTML=title;
 modal.style.display="block";
-span.onclick=function() { modal.style.display="none"; }
+span.onclick=function()
+	{
+	modal.style.display="none";
+	if (wcshowing)
+		{
+		WordCloud.stop(); wcshowing=false;
+		var cloud=document.getElementById('cloud');
+		cloud.removeEventListener("wordcloudstop",wordCloudDone);
+		}
+	}
 }
 </script>
 </head>

@@ -185,63 +185,12 @@ vocab_by_id[e->id] = e;
 return(e);
 }
 
-void tf_add(struct TFVector *tf, int token_id)
-{
-int i;
-for (i = 0; i < tf->count; i++)
-	{
-	if ((tf->entries) && (tf->entries[i].token_id == token_id))
-		{
-		tf->entries[i].tf += 1.0f;
-		return;
-		}
-	}
-
-// new token for this snippet
-if (tf->count == tf->capacity)
-	{
-	tf->capacity = tf->capacity ? tf->capacity * 2 : 8;
-	tf->entries = realloc(tf->entries, tf->capacity * sizeof(struct TFEntry));
-	if (tf->entries == NULL) { fprintf(stderr, "Can't allocate entry memory (%d bytes)\n", (int)(tf->capacity*sizeof(struct TFEntry))); return; }
-	}
-
-tf->entries[tf->count].token_id = token_id;
-tf->entries[tf->count].tf = 1.0f;
-tf->count++;
-}
-
-void token_callback(const char *token, void *userdata)
-{
-struct TFVector *tf = userdata;
-int id;
-
-//printf("token: '%s'\n",token);
-struct VocabEntry *e = vocab_get_or_add_entry(token); // returns pointer
-if ((e) && (tf)) { tf_add(tf, e->id); }
-}
-
-int vocab_lookup(const char *token)
-{
-//unsigned h = fnv1a_hash(token) % vocab_bucket_count;
-unsigned h = fnv1a_hash(token) & (vocab_bucket_count - 1);
-struct VocabEntry *e = vocab_table[h];
-
-while (e)
-	{
-	if (strcmp(e->token, token) == 0) { return(e->id); }
-	e = e->next;
-	}
-
-// Not found
-return(-1);
-}
-
-void index_snippet(const char *text, struct Vector *outvec)
+void tokenize_snippet(const char *text, struct Vector *outvec)
 {
 char buf[256];
 int len = 0;
 const char *p;
-int pos = 0; /* token position counter */
+uint16_t pos = 0; /* token position counter */
 
 outvec->count = 0;
 outvec->entries = NULL;
@@ -262,74 +211,86 @@ for (p = text; ; p++)
 		{
 		if (len > 0)
 			{
-			int id;
+			struct VocabEntry *e;
+			int id, i, found = 0;
 			buf[len] = '\0';
-			id = vocab_lookup(buf);
-			if (id >= 0)
+			e = vocab_get_or_add_entry(buf);
+			if (!e)
 				{
-				/* find or create entry */
-				int i, found = 0;
-				for (i = 0; i < outvec->count; i++)
-					{
-					if (outvec->entries[i].token_id == id)
-						{
-						/* append position */
-						struct VectorEntry *ve = &outvec->entries[i];
-						ve->positions = realloc(ve->positions, (ve->count+1)*sizeof(uint16_t));
-						ve->positions[ve->count] = pos;
-						ve->count++;
-						found = 1;
-						}
-					}
+				len = 0;
+				pos++;
+				if (c == '\0') break;
+				continue;
+				}
 
-				if (!found)
+			id = e->id;
+
+			// --- TF + positions in outvec ---
+			for (i = 0; i < outvec->count; i++)
+				{
+				if (outvec->entries[i].token_id == id)
 					{
-					/* new token */
-					outvec->entries = realloc(outvec->entries, (outvec->count+1)*sizeof(struct VectorEntry));
-					outvec->entries[outvec->count].token_id = id;
-					outvec->entries[outvec->count].weight = 0.0f; /* filled later */
-					outvec->entries[outvec->count].count = 1;
-					outvec->entries[outvec->count].positions = malloc(sizeof(uint16_t));
-					outvec->entries[outvec->count].positions[0] = pos;
-					outvec->count++;
+					struct VectorEntry *ve = &outvec->entries[i];
+					uint16_t *newpos = realloc(ve->positions, (ve->count+1)*sizeof(uint16_t));
+					if (!newpos) { fprintf(stderr, "Can't realloc position data\n"); break; }
+					ve->positions = newpos;
+					ve->positions[ve->count] = pos;
+					ve->count++;
+					// increment TF (weight as raw TF for now)
+					ve->weight += 1.0f;
+					found = 1;
+					break;
 					}
 				}
-			else { printf("THIS SHOULDN'T HAPPEN\n"); }
+
+			if (!found)
+				{
+				// new token for this snippet
+				int vc = outvec->count;
+				struct VectorEntry *ve2 = realloc(outvec->entries, (vc+1)*sizeof(struct VectorEntry));
+				if (!ve2)
+					{
+					fprintf(stderr, "Can't realloc entries\n");
+					len = 0;
+					pos++;
+					if (c == '\0') break;
+					continue;
+					}
+
+				outvec->entries = ve2;
+				outvec->entries[vc].token_id  = id;
+				outvec->entries[vc].weight    = 1.0f;
+				outvec->entries[vc].count     = 1;
+				outvec->entries[vc].positions = malloc(sizeof(uint16_t));
+				if (!outvec->entries[vc].positions) { outvec->entries[vc].count = 0; }
+				else { outvec->entries[vc].positions[0] = pos; }
+				outvec->count++;
+				}
+
 			len = 0;
 			pos++;
 			}
+
 		if (c == '\0') break;
 		}
 	}
-}
 
-void tokenize(const char *text, TokenCallback cb, struct TFVector *tf)
-{
-char buf[256];
-int len = 0;
-const char *p;
-
-for (p = text; ; p++)
+// Ensure seen[] is large enough
+ensure_seen_size(next_token_id);
+if ((seen) && (outvec->entries))
 	{
-	char c = *p;
-	int is_alnum = (c >= 'A' && c <= 'Z') ||
-		(c >= 'a' && c <= 'z') ||
-		(c >= '0' && c <= '9') ||
-		(c == '_');
+	int k;
+	memset(seen, 0, next_token_id);
 
-	if (is_alnum)
+	// Count doc occurrences once per snippet
+	for (k = 0; k < outvec->count; k++)
 		{
-		if (len < (int)sizeof(buf) - 1) { buf[len++] = (char)tolower((unsigned char)c); }
-		}
-	else
-		{
-		if (len > 0)
+		int id = outvec->entries[k].token_id;
+		if ((id < seen_size) && (!seen[id]))
 			{
- 			buf[len] = '\0';
-			cb(buf, tf);      // send token to vocab / TF builder
-			len = 0;
+			seen[id] = 1;
+			vocab_by_id[id]->doc_count++;
 			}
-		if (c == '\0') break;
 		}
 	}
 }
@@ -428,23 +389,6 @@ if (verb > 1) { printf("File position after index entries: %ld\n", ftell(out)); 
 fclose(out);
 }
 
-struct Vector build_tf(struct TFVector *tfv)
-{
-int i;
-struct Vector out = {0};
-out.count = tfv->count;
-out.entries = malloc(out.count * sizeof(struct VectorEntry));
-if (out.entries == NULL) { fprintf(stderr, "Can't allocate entries memory (%d bytes)\n", (int)(out.count*sizeof(struct VectorEntry))); out.count = 0; return(out); }
-
-for (i = 0; i < tfv->count; i++)
-	{
-	out.entries[i].token_id = tfv->entries[i].token_id;
-	out.entries[i].weight   = tfv->entries[i].tf;   // raw TF for now
-	}
-
-return(out);
-}
-
 float *compute_idf(struct VocabEntry *vocab, uint32_t vocab_count, uint32_t index_count)
 {
 float *idf = malloc(sizeof(float) * vocab_count);
@@ -522,59 +466,6 @@ int compare_by_id(const void *a, const void *b)
 const struct VocabEntry *A = a;
 const struct VocabEntry *B = b;
 return(A->id - B->id);
-}
-
-struct Vector merge_tf_and_positions(struct Vector *tf, struct Vector *pos)
-{
-struct Vector out = {0};
-int i, j;
-
-if (tf->count != pos->count) { fprintf(stderr, "Token mismatch %d vs. %d\n", tf->count, pos->count); }
-// Worst case: every token has positions
-out.count   = tf->count;
-out.entries = malloc(out.count * sizeof(struct VectorEntry));
-if (!out.entries)
-	{
-	fprintf(stderr, "Can't allocate merged vector (%d bytes)\n",
-		(int)(out.count * sizeof(struct VectorEntry)));
-	out.count = 0;
-	return(out);
-	}
-
-// Copy TF entries first
-for (i = 0; i < tf->count; i++)
-	{
-	out.entries[i].token_id  = tf->entries[i].token_id;
-	out.entries[i].weight    = tf->entries[i].weight;   // TF for now
-	out.entries[i].count     = 0;
-	out.entries[i].positions = NULL;
-	}
-
-// For each positional entry, attach positions to matching token_id
-for (j = 0; j < pos->count; j++)
-	{
-	int id = pos->entries[j].token_id;
-	int found = 0;
-
-	// find matching entry in out
-	for (i = 0; i < out.count; i++)
-		{
-		if (out.entries[i].token_id == id)
-			{
-			out.entries[i].count     = pos->entries[j].count;
-			out.entries[i].positions = pos->entries[j].positions;
-			found = 1;
-			break;
-			}
-		}
-	// Should be found: both tokenizers SHOULD produce the same token set.
-	if (!found) { out.entries[i].count = 0; out.entries[i].positions = NULL; }
-	}
-
-// Sort by token_id for consistency
-qsort(out.entries, out.count, sizeof(struct VectorEntry), compare_ve);
-
-return(out);
 }
 
 void free_entries(struct IndexEntry *entries, uint32_t index_count)
@@ -669,9 +560,6 @@ for (f = 0; f < files.count; f++)
 	{
 	char **lines;
 	char *snippet;
-	struct TFVector tfv = {0};
-	struct Vector tf;
-	struct Vector posvec;
 
 	if (verb) { printf("%d: %s (%d) (%d)\n", f, files.paths[f], index_count, next_token_id); }
 	lines = load_file_lines(files.paths[f], &line_count);
@@ -680,8 +568,7 @@ for (f = 0; f < files.count; f++)
 	for (start = 0; start < line_count; start += stride)
 		{
 		int k, b;
-		struct TFVector tfv={0};
-		struct Vector combined;
+		struct Vector vec={0};
 		int end = start + windowsize;
 		if (end > line_count) end = line_count;
 
@@ -689,49 +576,18 @@ for (f = 0; f < files.count; f++)
 		//printf("**'%s'\n",snippet);
 
 		/* Tokenize */
-		tokenize(snippet, token_callback, &tfv);
-
-		// Ensure seen[] is large enough
-		ensure_seen_size(next_token_id);
-		if ((seen) && (tfv.entries))
-			{
-			memset(seen, 0, next_token_id);
-
-			// Count doc occurrences once per snippet
-			for (k = 0; k < tfv.count; k++)
-				{
-				int id = tfv.entries[k].token_id;
-				if ((id < seen_size) && (!seen[id]))
-					{
-					seen[id] = 1;
-					vocab_by_id[id]->doc_count++;
-					}
-				}
-			}
-
-		/* Build TF */
-		tf = build_tf(&tfv);
-
-		/* Build proximity vector (positions) */
-		index_snippet(snippet, &posvec);
+		tokenize_snippet(snippet, &vec);
 
 		if (snippet) { free(snippet); }
 
-		/* Merge TF and positions into a single vector */
-		combined = merge_tf_and_positions(&tf, &posvec);
-
 		/* Store snippet (TF-IDF + positions) */
-		append_snippet(&entries, &index_count, files.paths[f], start + 1, &combined);
-		if (tf.entries) { free(tf.entries); }
-		if (combined.entries)
+		append_snippet(&entries, &index_count, files.paths[f], start + 1, &vec);
+		if (vec.entries)
 			{
 			int j;
-			for (j = 0; j < combined.count; j++) { free(combined.entries[j].positions); }
-			free(combined.entries);
+			for (j = 0; j < vec.count; j++) { free(vec.entries[j].positions); }
+			free(vec.entries);
 			}
-		if (posvec.entries) { free(posvec.entries); }
-		posvec.entries = NULL;
-		posvec.count = 0;
 		}
 	free_lines(lines, line_count);
 	}

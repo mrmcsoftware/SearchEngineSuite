@@ -386,7 +386,7 @@ to terminate the daemons.
 
 If you want to incrementally update an index, you can optionally create any combination of **`filelist.delete`**, **`filelist.change`**, and **`filelist.add`** which contain filenames (full paths, one file per line) of files that were deleted, changed, and added, respectively.  Then run **`tfincr`** and **`bm25incr`** to update the indexes accordingly.  The filenames of the new index files will have **`.new`** added to them.  Since the full indexers run fast enough at this point, there's really no reason to use the incremental indexers.
 
-If you ever need to know what files were indexed in any index file, you can run **`tfquery -F`** (or **`tfquery -F -i{filename}`** if you named the index file something other than **`filelist`**).  Same with **`bm25query`**.
+If you ever need to know what files were indexed in any index file, you can run **`tfquery -F`** (or **`tfquery -F -i{filename}`** if you named the index file something other than **`tfidf.idx`**).  Same with **`bm25query`** (though the default index file would be **`bm25.idx`**).
 
 If you want to use the no jQuery version of the search engine web page, you would need to rename search.html to something else and rename **search-no-jquery.html** to **search.html** since the search engine node servers will be serving search.html.
 

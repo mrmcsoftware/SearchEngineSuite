@@ -158,7 +158,7 @@ i = recv(sock, str, 256, 0);
 if (i >= 0) { str[i] = '\0'; }
 sscanf(str, "%s %d", params, &c);
 //printf("********** '%s' %d\n", params, c);
-response = calloc(c+10, 1);
+response = calloc(c < 8192 ? 8202 : c+10, 1);
 if (response == NULL) { printf("Can't allocate memory\n"); exit(1); }
 i = 0;
 for (j = 20; j < strlen(str); j++)
@@ -169,7 +169,7 @@ while (i < c)
 	{
 	int re;
 	re = recv(sock, response+i, 8192, 0);
-	if (re >= 0) { i += re; }
+	if (re > 0) { i += re; }
 	//if (strstr(response, "ENDSOCKTRANS")) { break; }
 	}
 response[c] = '\0';
